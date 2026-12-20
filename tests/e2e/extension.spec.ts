@@ -5,9 +5,11 @@ import { resolve } from 'node:path';
 
 const edgeExtensionId = 'ajpiobadehjdkionkgfkpipjfgdgopjn';
 const chromeExtensionId = 'clneblfdkkemjfehjgolimihblegcice';
-const edgeExecutable = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const edgeExecutable =
+  process.env.YANYI_EDGE_EXECUTABLE ??
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const chromeExecutable = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const screenshots = resolve('docs/screenshots');
+const screenshots = resolve(process.env.YANYI_SCREENSHOTS ?? 'docs/screenshots');
 
 async function launchExtension(
   outputName: 'edge-mv3' | 'edge-mv3-test' | 'chrome-mv3' | 'chrome-mv3-test',
@@ -22,7 +24,7 @@ async function launchExtension(
   );
   return chromium.launchPersistentContext(profilePath, {
     executablePath,
-    headless: false,
+    headless: process.env.YANYI_HEADLESS === '1',
     viewport: { width: 380, height: 640 },
     deviceScaleFactor,
     env: { ...process.env, ...processEnv },

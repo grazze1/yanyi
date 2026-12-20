@@ -56,11 +56,15 @@ export class MutationGuard {
 
       const staleNodeIds = new Set<string>();
       for (const record of relevant) {
+        if (record.type === 'characterData') {
+          const id = this.byNode.get(record.target as Text);
+          if (id !== undefined) staleNodeIds.add(id);
+          continue;
+        }
         for (const added of record.addedNodes) this.watchFrames(added);
+        const changedNodes = [...record.addedNodes, ...record.removedNodes];
         for (const [node, nodeId] of this.byNode) {
-          const changedNodes = [...record.addedNodes, ...record.removedNodes];
           if (
-            (record.type === 'characterData' && nodeContains(record.target, node)) ||
             changedNodes.some(
               (changed) => nodeContains(changed, node) || nodeContains(node, changed),
             )
@@ -91,9 +95,14 @@ export class MutationGuard {
     }
   }
 
-  runOwned(operation: () => void) {
+  forget(node: Text) {
+    this.byNode.delete(node);
+  }
+
+  runOwned(operation: () => void, target?: Text) {
     const before = new Map<Text, string>();
-    for (const node of this.byNode.keys()) before.set(node, node.data);
+    for (const node of target === undefined ? this.byNode.keys() : [target])
+      before.set(node, node.data);
     operation();
     for (const [node, value] of before) {
       if (node.data === value) continue;
@@ -138,7 +147,7 @@ export class MutationGuard {
     const frames: Element[] = [];
     const pending: Node[] = [root];
     while (pending.length > 0) {
-      const current = pending.shift();
+      const current = pending.pop();
       if (current === undefined) break;
       if (isElement(current) && current.tagName.toLowerCase() === 'iframe') frames.push(current);
       pending.push(...current.childNodes);

@@ -27,6 +27,99 @@ function installDom() {
 describe('PageTranslationController', () => {
   afterEach(() => vi.useRealTimers());
 
+  it.each(['00:05:12,040 --> 00:05:15,100', '05:12.040 --> 05:15.100', '1:23:45'])(
+    'preserves technical transcript timing %s through validation and restore',
+    (timing) => {
+      const dom = installDom();
+      const source = dom.window.document.querySelector('#source')!;
+      const original = timing + ' Use version v1.2 for this example.';
+      source.textContent = original;
+      const controller = new PageTranslationController(dom.window.document);
+      const segment = controller.startScan().segments[0]!;
+      expect(segment.placeholders).toEqual(['__YANYI_TIMECODE_0__', '__YANYI_VERSION_1__']);
+      expect(segment.sourceText).not.toContain(timing);
+      const event = {
+        taskId: 'captions',
+        segmentId: segment.segmentId,
+        sourceHash: segment.sourceHash,
+      };
+      expect(
+        controller.completeSegment(
+          { ...event, translation: '使用 __YANYI_VERSION_1__。' },
+          'replace',
+        ).accepted,
+      ).toBe(false);
+      expect(source.textContent).toBe(original);
+      const translation = '__YANYI_TIMECODE_0__ 使用 __YANYI_VERSION_1__。';
+      expect(controller.completeSegment({ ...event, translation }, 'replace').rendered).toBe(true);
+      expect(source.textContent).toBe(timing + ' 使用 v1.2。');
+      controller.restore();
+      expect(source.textContent).toBe(original);
+    },
+  );
+
+  it('keeps a translated node out of subsequent batches but notices new page-owned text', async () => {
+    vi.useFakeTimers();
+    const dom = installDom();
+    const source = dom.window.document.querySelector('#source')!.firstChild!;
+    const updates: string[][] = [];
+    const controller = new PageTranslationController(dom.window.document, {
+      onScanUpdate: (update) => updates.push(update.segments.map((part) => part.sourceText)),
+    });
+    const part = controller.startScan().segments[0]!;
+    controller.completeSegment(
+      {
+        taskId: 't',
+        segmentId: part.segmentId,
+        sourceHash: part.sourceHash,
+        translation: '已翻译的段落',
+      },
+      'replace',
+    );
+    controller.setMode('replace');
+    const other = dom.window.document.createElement('p');
+    other.textContent = 'Newly appended content';
+    dom.window.document.querySelector('main')!.append(other);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(updates).toEqual([['Newly appended content']]);
+    source.textContent = 'Edited after the previous rescan';
+    await vi.advanceTimersByTimeAsync(500);
+    expect(updates.at(-1)).toEqual(['Edited after the previous rescan']);
+    expect(controller.getDiagnostics()?.completed).toBe(0);
+    controller.restore();
+    expect(source.textContent).toBe('Edited after the previous rescan');
+  });
+
+  it('continues beyond the first 160 nodes without queuing replace-mode translations', () => {
+    const dom = installDom();
+    dom.window.document.querySelector('main')!.innerHTML = Array.from(
+      { length: 175 },
+      (_, n) => `<p>Technical transcript paragraph ${n}</p>`,
+    ).join('');
+    const controller = new PageTranslationController(dom.window.document);
+    const first = controller.startScan();
+    expect(first.segments).toHaveLength(160);
+    for (const part of first.segments) {
+      expect(
+        controller.completeSegment(
+          {
+            taskId: 'bulk',
+            segmentId: part.segmentId,
+            sourceHash: part.sourceHash,
+            translation: '已翻译段落',
+          },
+          'replace',
+        ).rendered,
+      ).toBe(true);
+    }
+    const second = controller.continueScan()!;
+    expect(second.segments).toHaveLength(15);
+    expect(second.segments[0]!.sourceText).toBe('Technical transcript paragraph 160');
+    expect(controller.getDiagnostics()).toMatchObject({ queued: 175, completed: 160 });
+    controller.restore();
+    expect(dom.window.document.body.textContent).not.toContain('已翻译段落');
+  });
+
   it('rejects a completed segment when a dynamic page changed after scanning', () => {
     const dom = installDom();
     const controller = new PageTranslationController(dom.window.document);

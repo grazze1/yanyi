@@ -79,7 +79,7 @@ export class PageTranslationController {
   private guard: MutationGuard | undefined;
   private readonly segments = new Map<string, PageSegment>();
   private readonly pendingByNode = new Map<string, Map<number, string>>();
-  private readonly queuedNodeIds = new Set<string>();
+  private readonly partsByNode = new Map<string, PageSegment[]>();
   private readonly committedNodeIds = new Set<string>();
   private readonly failedNodeIds = new Set<string>();
   private readonly staleSegmentIds = new Set<string>();
@@ -117,6 +117,7 @@ export class PageTranslationController {
       {
         identityRegistry: this.identityRegistry,
         excludeSegmentIds: new Set(this.segments.keys()),
+        committedNodeIds: this.committedNodeIds,
       },
     );
     this.merge(result);
@@ -163,9 +164,7 @@ export class PageTranslationController {
     pending.set(segment.partIndex, event.translation);
     this.pendingByNode.set(segment.nodeId, pending);
 
-    const parts = [...this.segments.values()]
-      .filter((candidate) => candidate.nodeId === segment.nodeId)
-      .sort((left, right) => left.partIndex - right.partIndex);
+    const parts = this.partsByNode.get(segment.nodeId) ?? [];
     if (
       parts.length !== segment.partCount ||
       parts.some((part, index) => part.partIndex !== index)
@@ -213,9 +212,7 @@ export class PageTranslationController {
       this.failedNodeIds.add(segment.nodeId);
       this.incrementDiagnostic('failed');
     }
-    return [...this.segments.values()]
-      .filter((candidate) => candidate.nodeId === segment.nodeId)
-      .map((candidate) => candidate.segmentId);
+    return this.partsByNode.get(segment.nodeId)?.map((part) => part.segmentId) ?? [];
   }
 
   getPageSessionId(): string | undefined {
@@ -226,7 +223,7 @@ export class PageTranslationController {
     if (this.result === undefined) return undefined;
     return {
       ...this.result.diagnostics,
-      queued: this.queuedNodeIds.size,
+      queued: this.partsByNode.size,
       completed: this.committedNodeIds.size,
       stale: Math.max(this.result.diagnostics.stale, this.staleSegmentIds.size),
     };
@@ -260,12 +257,19 @@ export class PageTranslationController {
     this.currentUrl = '';
   }
 
+  private indexSegments(segments: PageSegment[]) {
+    // scanPage emits complete node groups in part order.
+    for (const segment of segments) {
+      this.segments.set(segment.segmentId, segment);
+      const parts = this.partsByNode.get(segment.nodeId) ?? [];
+      parts[segment.partIndex] = segment;
+      this.partsByNode.set(segment.nodeId, parts);
+    }
+  }
+
   private install(result: SegmentationResult) {
     this.result = result;
-    for (const segment of result.segments) {
-      this.segments.set(segment.segmentId, segment);
-      this.queuedNodeIds.add(segment.nodeId);
-    }
+    this.indexSegments(result.segments);
     this.guard = new MutationGuard(
       this.document,
       result.segments,
@@ -273,8 +277,8 @@ export class PageTranslationController {
       () => this.rescanDynamic(),
       this.options.debounceMs,
     );
-    this.renderer = new TranslationRenderer(this.document, (operation) =>
-      this.guard?.runOwned(operation),
+    this.renderer = new TranslationRenderer(this.document, (operation, target) =>
+      this.guard?.runOwned(operation, target),
     );
   }
 
@@ -282,21 +286,13 @@ export class PageTranslationController {
     const completed = this.result?.diagnostics.completed ?? 0;
     const failed = this.result?.diagnostics.failed ?? 0;
     const stale = this.result?.diagnostics.stale ?? 0;
-    for (const segment of result.segments) {
-      this.segments.set(segment.segmentId, segment);
-      this.queuedNodeIds.add(segment.nodeId);
-    }
-    const active = [...this.segments.values()].filter(
-      (segment) =>
-        segment.node.isConnected &&
-        stableHash(segment.node.data.normalize('NFKC')) === segment.domFingerprint,
-    );
-    this.guard?.setSegments(active);
+    this.indexSegments(result.segments);
+    this.guard?.setSegments([...this.segments.values()]);
     this.result = {
       ...result,
       diagnostics: {
         ...result.diagnostics,
-        queued: this.queuedNodeIds.size,
+        queued: this.partsByNode.size,
         completed,
         failed,
         stale,
@@ -313,29 +309,29 @@ export class PageTranslationController {
     const result = scanPage(this.document, this.result.pageSessionId, this.scanOptions, {
       identityRegistry: this.identityRegistry,
       excludeSegmentIds: new Set(this.segments.keys()),
+      committedNodeIds: this.committedNodeIds,
     });
     this.merge(result);
     this.options.onScanUpdate?.({ ...this.toContentResult(this.result), reason: 'mutation' });
   }
 
   private markStale(nodeId: string) {
-    const staleSegments = [...this.segments.values()].filter(
-      (segment) => segment.nodeId === nodeId,
-    );
-    if (staleSegments.length === 0) return;
+    const staleSegments = this.partsByNode.get(nodeId) ?? [];
+    const first = staleSegments[0];
+    if (first === undefined) return;
     for (const segment of staleSegments) {
       this.staleSegmentIds.add(segment.segmentId);
       this.segments.delete(segment.segmentId);
     }
     this.pendingByNode.delete(nodeId);
     this.failedNodeIds.delete(nodeId);
-    this.queuedNodeIds.delete(nodeId);
+    this.partsByNode.delete(nodeId);
     if (this.committedNodeIds.delete(nodeId) && this.result !== undefined) {
       this.result.diagnostics.completed = Math.max(0, this.result.diagnostics.completed - 1);
     }
     this.renderer?.markStale(nodeId);
     this.incrementDiagnostic('stale');
-    this.guard?.setSegments([...this.segments.values()]);
+    this.guard?.forget(first.node);
   }
 
   private incrementDiagnostic(key: 'completed' | 'failed' | 'stale', amount = 1) {
@@ -352,7 +348,7 @@ export class PageTranslationController {
     this.segments.clear();
     this.staleSegmentIds.clear();
     this.pendingByNode.clear();
-    this.queuedNodeIds.clear();
+    this.partsByNode.clear();
     this.committedNodeIds.clear();
     this.failedNodeIds.clear();
   }

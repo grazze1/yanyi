@@ -83,7 +83,7 @@ export class TranslationRenderer {
 
   constructor(
     private readonly document: Document,
-    private readonly runOwned: (operation: () => void) => void,
+    private readonly runOwned: (operation: () => void, target?: Text) => void,
   ) {}
 
   /** Compatibility wrapper for an unsplit TextNode. */
@@ -143,7 +143,7 @@ export class TranslationRenderer {
         stale: false,
       });
       this.applyModeTo(first.nodeId, mode);
-    });
+    }, first.node);
     return true;
   }
 
@@ -157,7 +157,7 @@ export class TranslationRenderer {
       // if the framework changed the value, leave that new page-owned value untouched.
       if (rendered.node.data === rendered.translatedText)
         rendered.node.data = rendered.sourceSnapshot;
-    });
+    }, rendered.node);
     this.rendered.delete(nodeId);
   }
 
@@ -203,8 +203,8 @@ export class TranslationRenderer {
       rendered.container?.remove();
       delete rendered.container;
       if (
-        rendered.node.data === rendered.sourceSnapshot ||
-        rendered.node.data === rendered.translatedText
+        rendered.node.data === rendered.sourceSnapshot &&
+        rendered.node.data !== rendered.translatedText
       )
         rendered.node.data = rendered.translatedText;
       return;

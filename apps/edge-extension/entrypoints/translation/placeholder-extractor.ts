@@ -1,7 +1,16 @@
 import { eligibleSelector, isProtectedElement } from './eligibility';
 
 export type PlaceholderKind =
-  'CODE' | 'MATH' | 'LINK' | 'TERM' | 'URL' | 'PATH' | 'CITATION' | 'VERSION' | 'IDENTIFIER';
+  | 'TIMECODE'
+  | 'CODE'
+  | 'MATH'
+  | 'LINK'
+  | 'TERM'
+  | 'URL'
+  | 'PATH'
+  | 'CITATION'
+  | 'VERSION'
+  | 'IDENTIFIER';
 
 export interface ProtectedPlaceholder {
   token: string;
@@ -18,6 +27,12 @@ export interface PlaceholderExtraction {
 const textProtected = [
   { kind: 'URL' as const, pattern: /https?:\/\/[^\s<>"')\]]+|www\.[^\s<>"')\]]+/gu },
   { kind: 'PATH' as const, pattern: /(?:[A-Za-z]:\\|~\/|\.\.\/|\.\/|\/)[\w./\\-]+/gu },
+  // Keep SRT/WebVTT ranges atomic, including their separator and milliseconds.
+  {
+    kind: 'TIMECODE' as const,
+    pattern:
+      /(?<![\d:])(?:\d+:)?[0-5]?\d:[0-5]\d(?:[.,]\d{3})?(?:[ \t]*-->[ \t]*(?:\d+:)?[0-5]?\d:[0-5]\d(?:[.,]\d{3})?)?(?![\d:])/gu,
+  },
   { kind: 'CITATION' as const, pattern: /\[[0-9][0-9,\-\s]*\]/gu },
   {
     kind: 'VERSION' as const,
