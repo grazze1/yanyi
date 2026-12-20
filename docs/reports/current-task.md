@@ -53,3 +53,7 @@
 - 最新工作树的全量门禁、opt-in live-site E2E、production handshake、Tauri/NSIS build/silent repair、安装版 Host framing 与 release audit 均已通过；结果已更新到 `docs/test-results.md`。
 - PE subsystem 与自动进程 smoke 已通过；Edge 原生菜单、跨源 iframe/PDF、瞬时闪窗、可见安装/卸载流程与辅助技术仍需要人工观察。
 - popup 逐项模型控制、组件级结构化 provider 批处理和完整 DOM 页面搜索仍是明确差距，不用文档措辞掩盖。
+
+## 长文与技术字幕增量优化
+
+本次假设网页以普通可见文本展示讲座转录内容，保护时间码与字幕区间，保留原有的分段翻译与快照恢复流程。应用范围限于网页文本，不解析视频流或写回字幕文件。优化节点检索和动态重扫，保持浏览器消息协议、界面、数据库和模型请求边界不变。

@@ -64,6 +64,7 @@ export interface SegmentationOptions {
 interface ScanRuntimeOptions {
   identityRegistry?: TextNodeIdentityRegistry;
   excludeSegmentIds?: ReadonlySet<string>;
+  committedNodeIds?: ReadonlySet<string>;
 }
 
 interface TextRoot {
@@ -124,7 +125,22 @@ function nodeIndex(node: Node): number {
   return [...siblings].indexOf(node as ChildNode);
 }
 
-function nodeLocator(node: Node): string {
+// Ordinals are valid for one synchronous scan only. Index siblings once per parent.
+function siblingOrdinal(element: Element, ordinals: WeakMap<Element, number>): number {
+  const known = ordinals.get(element);
+  if (known !== undefined) return known;
+  const parent = element.parentElement;
+  if (parent === null) return 0;
+  const counts = new Map<string, number>();
+  for (let child = parent.firstElementChild; child !== null; child = child.nextElementSibling) {
+    const count = counts.get(child.tagName) ?? 0;
+    ordinals.set(child, count);
+    counts.set(child.tagName, count + 1);
+  }
+  return ordinals.get(element) ?? 0;
+}
+
+function nodeLocator(node: Node, ordinals = new WeakMap<Element, number>()): string {
   const parts: string[] = [];
   let current: Node | null = node;
   while (current !== null) {
@@ -132,13 +148,7 @@ function nodeLocator(node: Node): string {
       parts.push(`#text:${nodeIndex(current)}`);
     } else if (current.nodeType === Node.ELEMENT_NODE) {
       const element = current as Element;
-      const parent = element.parentElement;
-      const ordinal =
-        parent === null
-          ? 0
-          : [...parent.children]
-              .filter((sibling) => sibling.tagName === element.tagName)
-              .indexOf(element);
+      const ordinal = siblingOrdinal(element, ordinals);
       parts.push(`${element.tagName.toLowerCase()}:${ordinal}`);
     } else if (current.nodeType === Node.DOCUMENT_FRAGMENT_NODE && 'host' in current) {
       parts.push('#shadow');
@@ -162,10 +172,10 @@ export class TextNodeIdentityRegistry {
   private readonly ids = new WeakMap<Text, string>();
   private readonly collisions = new Map<string, number>();
 
-  idFor(node: Text): string {
+  idFor(node: Text, ordinals?: WeakMap<Element, number>): string {
     const existing = this.ids.get(node);
     if (existing !== undefined) return existing;
-    const base = `node-${stableHash(nodeLocator(node))}`;
+    const base = `node-${stableHash(nodeLocator(node, ordinals))}`;
     const collision = this.collisions.get(base) ?? 0;
     this.collisions.set(base, collision + 1);
     const id = collision === 0 ? base : `${base}-${collision}`;
@@ -246,12 +256,12 @@ function roleFor(node: Text): TranslationDomRole {
   return 'text';
 }
 
-function componentFor(node: Text): string {
+function componentFor(node: Text, ordinals: WeakMap<Element, number>): string {
   const component = closestComposed(
     node,
     '[data-yanyi-component],article,section,nav,main,aside,form,table,tr,li,figure,details,dialog,[role="dialog"],[role="region"]',
   );
-  return `component-${stableHash(component === null ? nodeLocator(node.parentNode ?? node) : nodeLocator(component))}`;
+  return `component-${stableHash(nodeLocator(component ?? node.parentNode ?? node, ordinals))}`;
 }
 
 function ignoredByPolicy(node: Text, options?: SegmentationOptions): boolean {
@@ -432,18 +442,18 @@ export function buildPageTranslationProfile(document: Document): PageTranslation
 function createSegmentsForNode(
   node: Text,
   pageSessionId: string,
-  registry: TextNodeIdentityRegistry,
+  nodeId: string,
+  ordinals: WeakMap<Element, number>,
 ): PageSegment[] {
   const extracted = extractTextPlaceholders(node.data);
   const sourceParts = splitSource(extracted.sourceText);
   const placeholdersByToken = new Map(
     extracted.placeholders.map((placeholder) => [placeholder.token, placeholder]),
   );
-  const nodeId = registry.idFor(node);
   const element = node.parentElement;
   if (element === null) return [];
   const domRole = roleFor(node);
-  const componentId = componentFor(node);
+  const componentId = componentFor(node, ordinals);
   const domFingerprint = stableHash(node.data.normalize('NFKC'));
   return sourceParts.map((sourceText, partIndex) => {
     const sourceHash = stableHash(sourceText.normalize('NFKC'));
@@ -478,6 +488,7 @@ export function scanPage(
   const untranslated: UntranslatedNode[] = [];
   const registry = runtime.identityRegistry ?? new TextNodeIdentityRegistry();
   const visibilityCache = new WeakMap<Element, boolean>();
+  const ordinals = new WeakMap<Element, number>();
   const groups: NodeGroup[] = [];
   let order = 0;
 
@@ -497,7 +508,12 @@ export function scanPage(
         continue;
       }
       diagnostics.discoveredVisible += 1;
-      const nodeId = registry.idFor(node);
+      const nodeId = registry.idFor(node, ordinals);
+      if (runtime.committedNodeIds?.has(nodeId)) {
+        diagnostics.eligible += 1;
+        current = walker.nextNode();
+        continue;
+      }
       const domRole = roleFor(node);
       const eligibility = classifyTextNode(node);
       if (eligibility === 'protected') {
@@ -512,7 +528,7 @@ export function scanPage(
         current = walker.nextNode();
         continue;
       }
-      const segments = createSegmentsForNode(node, pageSessionId, registry);
+      const segments = createSegmentsForNode(node, pageSessionId, nodeId, ordinals);
       if (
         segments.length === 0 ||
         !isUsefulSourceText(segments.map(({ sourceText }) => sourceText).join(' '))
