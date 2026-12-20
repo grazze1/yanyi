@@ -94,7 +94,7 @@ describe('PageTranslationController', () => {
     const dom = installDom();
     dom.window.document.querySelector('main')!.innerHTML = Array.from(
       { length: 175 },
-      (_, n) => '<p>Technical transcript paragraph ' + n + '</p>',
+      (_, n) => `<p>Technical transcript paragraph ${n}</p>`,
     ).join('');
     const controller = new PageTranslationController(dom.window.document);
     const first = controller.startScan();

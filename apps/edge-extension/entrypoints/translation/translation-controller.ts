@@ -317,7 +317,8 @@ export class PageTranslationController {
 
   private markStale(nodeId: string) {
     const staleSegments = this.partsByNode.get(nodeId) ?? [];
-    if (staleSegments.length === 0) return;
+    const first = staleSegments[0];
+    if (first === undefined) return;
     for (const segment of staleSegments) {
       this.staleSegmentIds.add(segment.segmentId);
       this.segments.delete(segment.segmentId);
@@ -330,7 +331,7 @@ export class PageTranslationController {
     }
     this.renderer?.markStale(nodeId);
     this.incrementDiagnostic('stale');
-    this.guard?.forget(staleSegments[0]!.node);
+    this.guard?.forget(first.node);
   }
 
   private incrementDiagnostic(key: 'completed' | 'failed' | 'stale', amount = 1) {
