@@ -44,11 +44,12 @@ describe('release content audit', () => {
 
     const script = join(process.cwd(), 'scripts', 'Test-ReleaseContents.ps1');
     const result = spawnSync(
-      'powershell.exe',
+      process.platform === 'win32' ? 'powershell.exe' : 'pwsh',
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Roots', root],
       { encoding: 'utf8' },
     );
 
+    if (result.error !== undefined) throw result.error;
     expect(result.status).not.toBe(0);
     expect(`${result.stdout}\n${result.stderr}`).toContain('hidden reasoning field');
   });
